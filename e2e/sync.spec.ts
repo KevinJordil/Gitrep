@@ -64,3 +64,18 @@ test('a commit pushed from another clone shows the not-pulled state after Fetch;
   await expect(v.locator('.sync-chip.in')).toHaveCount(0)
   await expect(summary()).toHaveText('↑ 1 not pushed')
 })
+
+test('a pull that conflicts opens the conflict view and Claude can resolve it', async () => {
+  const other = join(fx.root, 'other')
+  writeFileSync(join(other, 'a.txt'), 'one\nfrom remote\n')
+  fx.git(other, 'commit', '-qam', 'remote edit')
+  fx.git(other, 'push', '-q')
+  writeFileSync(join(fx.alpha, 'a.txt'), 'one\nfrom local\n')
+  fx.git(fx.alpha, 'commit', '-qam', 'local edit')
+  await v.getByRole('button', { name: /Fetch/ }).click()
+  await v.getByRole('button', { name: /Pull/ }).click()
+  await expect(v.locator('.op-banner')).toBeVisible()
+  await page.screenshot({ path: 'e2e-artifacts/pull-conflict.png' })
+  await v.getByRole('button', { name: 'Suggest with Claude' }).click()
+  await expect(v.locator('.cv-claude')).toContainText("Claude's suggestion")
+})

@@ -358,6 +358,29 @@ describe('remote operations', () => {
     expect((await getLog(b))[0].subject).toBe('two')
   })
 
+  it('pulls even when the remote moved a tag this clone already has', async () => {
+    const { remote, a } = await setupRemote()
+    await git(a, ['tag', 'v1'])
+    await push(a)
+    await git(a, ['push', '-q', 'origin', 'v1'])
+    const b = await tempDir()
+    await git(b, ['clone', '-q', remote, '.'])
+    await git(b, ['config', 'fetch.prune', 'true'])
+    await git(b, ['config', 'fetch.pruneTags', 'true']) // fetches every tag explicitly: a moved one is refused
+    await write(a, 'f', '2\n')
+    await commitAll(a, 'two')
+    await git(a, ['tag', '-f', 'v1'])
+    await push(a)
+    await git(a, ['push', '-q', '-f', 'origin', 'v1'])
+    expect(await pull(b)).toBe('done')
+    expect((await getLog(b))[0].subject).toBe('two')
+    expect((await git(b, ['rev-parse', 'v1^{commit}'])).trim()).toBe((await git(b, ['rev-parse', 'HEAD'])).trim()) // the remote's tag
+    await git(a, ['tag', '-f', 'v1', 'HEAD~1'])
+    await git(a, ['push', '-q', '-f', 'origin', 'v1'])
+    await fetchRepo(b)
+    expect((await git(b, ['rev-parse', 'v1^{commit}'])).trim()).toBe((await git(b, ['rev-parse', 'HEAD~1'])).trim())
+  })
+
   it('switches to a local branch and to a remote branch', async () => {
     const { remote, a } = await setupRemote()
     await push(a)

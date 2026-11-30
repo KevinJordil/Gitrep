@@ -188,12 +188,15 @@ export async function lastMessage(repo: string): Promise<string> {
   return (await git(repo, ['log', '-1', '--format=%B'])).trim()
 }
 
+// --force: a tag the remote moved (a release tag set again) replaces the local one instead of failing the whole
+// fetch with "would clobber existing tag". Only fetched tags are concerned: fetch.pruneTags or --tags fetches them
+// all; otherwise git never updates an existing tag.
 export async function fetchRepo(repo: string): Promise<void> {
-  await serialized(`net:${repo}`, () => git(repo, ['fetch', '--all', '--prune']))
+  await serialized(`net:${repo}`, () => git(repo, ['fetch', '--all', '--prune', '--force']))
 }
 
 export async function pull(repo: string): Promise<OpOutcome> {
-  return serialized(repo, () => tracked(repo, 'Pull', 'keep', () => mayConflict(repo, ['pull', '--autostash'])))
+  return serialized(repo, () => tracked(repo, 'Pull', 'keep', () => mayConflict(repo, ['pull', '--autostash', '--force'])))
 }
 
 // force: after a rewrite (amend, rebase). --force-with-lease and --force-if-includes refuse when the remote got
