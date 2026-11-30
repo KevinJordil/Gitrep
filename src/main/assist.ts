@@ -1,7 +1,7 @@
 import { hasConflictMarkers } from '../shared/conflicts'
-import type { Confidence, ConflictHunk, ConflictSuggestion, RebaseAction, RebaseCommit, RebaseItem, RebaseProposal } from '../shared/types'
+import type { Confidence, ConflictHunk, ConflictSuggestion, DeletedAdvice, RebaseAction, RebaseCommit, RebaseItem, RebaseProposal } from '../shared/types'
 import { askClaude, filterNumstat, isSensitive, MAX_DIFF_CHARS, type ClaudeOptions } from './claude'
-import { getOperationInfo } from './conflicts'
+import { getConflictFile, getOperationInfo } from './conflicts'
 import { git } from './git'
 import { rebaseCommits, validateItems } from './rebase'
 import { getStatus, RO } from './repo'
@@ -86,6 +86,58 @@ export async function suggestConflict(repo: string, path: string, hunks: Conflic
   if (input.length > MAX_DIFF_CHARS) throw new Error('This conflict is too large to send to Claude: resolve it here or hand it over to Claude Code.')
   const out = await askClaude(opts, CONFLICT_SYSTEM_PROMPT, `Resolve the ${hunks.length} conflict${hunks.length === 1 ? '' : 's'} provided on stdin.`, input)
   return parseSuggestions(out, hunks.length)
+}
+
+export const DELETED_SYSTEM_PROMPT = [
+  'You resolve git conflicts where one side deleted a file and the other side changed it.',
+  'You get the commit that deleted the file with the other files it changed (a move shows as old => new), and the changes the other side made to the file.',
+  'Decide whether the file should be kept, with those changes, or deleted. When it should be deleted but the changes still matter (the file was moved, renamed or split), say in the explanation which file they must be ported to.',
+  'Output exactly:',
+  'keep: yes|no',
+  'confidence: high|medium|low',
+  'summary: <a few words>',
+  'explanation: <one to three sentences>',
+  'No markdown, nothing else.'
+].join('\n')
+
+export function parseDeletedAdvice(out: string): DeletedAdvice {
+  const field = (name: string) => new RegExp(`^${name}:[ \\t]*(.*)$`, 'mi').exec(out)?.[1].trim() ?? ''
+  const keep = field('keep').toLowerCase()
+  if (keep !== 'yes' && keep !== 'no') throw new Error("Claude's answer could not be read: try again")
+  const confidence = CONFIDENCE.find((c) => c === field('confidence').toLowerCase()) ?? 'low'
+  return { keep: keep === 'yes', confidence, summary: field('summary'), explanation: field('explanation') }
+}
+
+// The commit being merged, replayed or picked: where to look for the deletion when the lower side made it.
+const THEIRS_REF: Record<string, string> = { merge: 'MERGE_HEAD', rebase: 'REBASE_HEAD', 'cherry-pick': 'CHERRY_PICK_HEAD' }
+
+// Keep or delete a file one side deleted and the other changed. Only a proposal: nothing is written.
+export async function adviseDeleted(repo: string, path: string, opts: ClaudeOptions): Promise<DeletedAdvice> {
+  const file = String(path)
+  if (isSensitive(file)) throw new Error(`${file} is a sensitive file: it is never sent to Claude.`)
+  const f = await getConflictFile(repo, file)
+  if (f.kind !== 'deleted' || f.ours === f.theirs) throw new Error(`${file} was not deleted on one side only`)
+  const info = await getOperationInfo(repo)
+  const [kept, deleter] = f.ours ? (['ours', 'theirs'] as const) : (['theirs', 'ours'] as const)
+  const ref = deleter === 'ours' ? 'HEAD' : THEIRS_REF[info.operation ?? '']
+  const deletion = ref ? (await git(repo, [...RO, 'log', '-1', '--diff-filter=D', '--format=%H', ref, '--', file]).catch(() => '')).trim() : ''
+  const [commit, changes] = await Promise.all([
+    deletion ? git(repo, [...RO, 'show', '--stat=200', '--find-renames', '--no-color', '--format=%s%n%n%b', deletion]) : Promise.resolve(''),
+    git(repo, [...RO, 'diff', '--no-color', '--no-ext-diff', `:1:${file}`, `:${kept === 'ours' ? 2 : 3}:${file}`]).catch(() => '')
+  ])
+  const input = [
+    `File: ${file}`,
+    `Operation: ${info.operation ?? 'stash apply'}`,
+    `Deleted by: ${info[deleter].name} (${info[deleter].detail})`,
+    `Changed by: ${info[kept].name} (${info[kept].detail})`,
+    '',
+    '--- commit that deleted it',
+    commit.trim() || '(not found)',
+    '',
+    `--- changes ${info[kept].name} made to the file, from the common ancestor`,
+    changes.trim().slice(0, MAX_DIFF_CHARS) || '(none found)'
+  ].join('\n')
+  return parseDeletedAdvice(await askClaude(opts, DELETED_SYSTEM_PROMPT, `Should ${file} be kept or deleted? The context is on stdin.`, input))
 }
 
 export const REBASE_SYSTEM_PROMPT = [

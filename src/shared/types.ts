@@ -245,6 +245,14 @@ export interface ConflictSuggestion {
   explanation: string
 }
 
+// Claude's call on a file one side deleted and the other changed.
+export interface DeletedAdvice {
+  keep: boolean // keep the changed file; false: delete it
+  confidence: Confidence
+  summary: string
+  explanation: string
+}
+
 // Labels of the operations Undo and Redo would revert or replay, null when there is none.
 export interface UndoState {
   undo: string | null

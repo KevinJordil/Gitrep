@@ -470,6 +470,7 @@ mark.cur { background: var(--amber); color: var(--on-c); }
 .cv-name { font: 12px var(--mono); color: var(--c); }
 .cv-take { height: 26px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--claude-bd); background: var(--claude-bg); color: var(--claude-fg); white-space: nowrap; }
 .cv-take.theirs { border-color: var(--warn-bd); background: var(--warn-bg); color: var(--warn-fg); }
+.cv-take.suggested { outline: 2px solid var(--claude-fg); outline-offset: 2px; }
 .cv-code { font: 12px/21px var(--mono); padding: 4px 0; overflow-x: auto; }
 .cv-code > div { display: flex; min-width: max-content; }
 .cv-code .n { width: 36px; flex: none; text-align: right; padding-right: 10px; color: var(--faint); }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ConflictFile, ConflictSuggestion, OperationInfo, RepoStatus } from '../../shared/types'
+import type { ConflictFile, ConflictSuggestion, DeletedAdvice, OperationInfo, RepoStatus } from '../../shared/types'
 import { api } from './api'
 import { errorText, splitPath } from './format'
 import { FileIcon, StatusBadge } from './FileIcon'
@@ -17,14 +17,16 @@ interface ViewProps {
   path: string | null // the conflicted file shown; null when none is left
   info: OperationInfo
   draft: Draft | undefined
+  advice: DeletedAdvice | undefined // Claude's keep-or-delete call when one side deleted the file
   version: number // bumped by every refresh: the file is read again
   busy: string | null
   run: RunOp
   onDraft: (path: string, d: Draft) => void
+  onAdvice: (path: string, a: DeletedAdvice) => void
 }
 
 // Center of the conflict view: both sides of the current block, Claude, and the editable result.
-export function ConflictView({ repo, path, info, draft, version, busy, run, onDraft }: ViewProps) {
+export function ConflictView({ repo, path, info, draft, advice, version, busy, run, onDraft, onAdvice }: ViewProps) {
   const notify = useToast()
   const [file, setFile] = useState<ConflictFile | null>(null)
   const [current, setCurrent] = useState(0)
@@ -77,6 +79,16 @@ export function ConflictView({ repo, path, info, draft, version, busy, run, onDr
     )
 
   const side = (which: 'ours' | 'theirs') => () => void run('resolve', () => api.resolveSide(repo, path, which), `${path}: took ${info[which].name}`)
+  const askDeleted = async () => {
+    setAsking(true)
+    try {
+      onAdvice(path, await api.adviseDeleted(repo, path))
+    } catch (e) {
+      notify('error', errorText(e))
+    } finally {
+      setAsking(false)
+    }
+  }
   if (file.kind !== 'text' || !draft)
     return (
       <>
@@ -88,13 +100,41 @@ export function ConflictView({ repo, path, info, draft, version, busy, run, onDr
           <div className="cv-whole">
             <span>{file.kind === 'binary' ? 'This file cannot be merged line by line: keep one side\'s version.' : 'One side deleted this file, the other changed it: keep the file or delete it.'}</span>
             <div className="cv-row">
-              {(['ours', 'theirs'] as const).map((w) => (
-                <button key={w} className={`cv-take ${w}`} disabled={!!busy} onClick={side(w)}>
-                  {file[w] ? `Keep ${info[w].name}'s version` : `Delete it, as ${info[w].name} did`}
-                </button>
-              ))}
+              {(['ours', 'theirs'] as const).map((w) => {
+                const suggested = !!advice && file.kind === 'deleted' && file[w] === advice.keep
+                return (
+                  <button key={w} className={`cv-take ${w} ${suggested ? 'suggested' : ''}`} title={suggested ? "Claude's suggestion" : undefined} disabled={!!busy} onClick={side(w)}>
+                    {file[w] ? `Keep ${info[w].name}'s version` : `Delete it, as ${info[w].name} did`}
+                  </button>
+                )
+              })}
             </div>
           </div>
+          {file.kind === 'deleted' && (
+            <section className="cv-claude">
+              <Icon name="sparkle" size={18} />
+              <div className="cv-claude-text">
+                {advice ? (
+                  <>
+                    <span className="cv-claude-title">
+                      Claude&apos;s suggestion: {advice.keep ? 'keep the file' : 'delete the file'}
+                      {advice.summary && ` · ${advice.summary}`}
+                      <span className={`badge ${CONFIDENCE[advice.confidence]}`}>{advice.confidence[0].toUpperCase() + advice.confidence.slice(1)} confidence</span>
+                    </span>
+                    <span>{advice.explanation}</span>
+                  </>
+                ) : (
+                  <span>Claude can say whether to keep or delete this file, with an explanation. Nothing is applied until you click.</span>
+                )}
+              </div>
+              <div className="cv-row">
+                <button className="btn-claude" disabled={asking} onClick={() => void askDeleted()}>
+                  {asking ? <span className="spin" /> : <Icon name="sparkle" size={14} />}
+                  {asking ? 'Claude is thinking…' : advice ? 'Ask again' : 'Suggest with Claude'}
+                </button>
+              </div>
+            </section>
+          )}
         </div>
       </>
     )

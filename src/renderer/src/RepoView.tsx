@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import type { Branch, Commit, ForgeInfo, GraphScope, OperationInfo, RepoEntry, RepoSettingsPatch, RepoStatus, ResetMode, ReviewPrompt, Settings, Stash, SyncState, Tag, UndoState } from '../../shared/types'
+import type { Branch, Commit, DeletedAdvice, ForgeInfo, GraphScope, OperationInfo, RepoEntry, RepoSettingsPatch, RepoStatus, ResetMode, ReviewPrompt, Settings, Stash, SyncState, Tag, UndoState } from '../../shared/types'
 import { api } from './api'
 import { ChangesPanel } from './ChangesPanel'
 import { CommitMenu, type CommitAction, type RefItem } from './CommitMenu'
@@ -79,6 +79,7 @@ export function RepoView({ path, active, settings, entry, onSettings, onRepoSett
   const [drafts, setDrafts] = useState<Record<string, Draft>>({}) // conflict resolutions in progress, by path
   const draftsRef = useRef(drafts)
   draftsRef.current = drafts
+  const [advice, setAdvice] = useState<Record<string, DeletedAdvice>>({}) // Claude's keep-or-delete call on files one side deleted, by path
   const [asking, setAsking] = useState(false)
   const [reviewing, setReviewing] = useState<{ branch: string; mode?: ReviewMode } | null>(null) // the open start dialog
   const [session, setSession] = useState<ReviewSession | null>(null)
@@ -168,6 +169,7 @@ export function RepoView({ path, active, settings, entry, onSettings, onRepoSett
     if (!status) return
     const live = new Set(status.conflicted.map((f) => f.path))
     setDrafts((all) => (Object.keys(all).every((p) => live.has(p)) ? all : Object.fromEntries(Object.entries(all).filter(([p]) => live.has(p)))))
+    setAdvice((all) => (Object.keys(all).every((p) => live.has(p)) ? all : Object.fromEntries(Object.entries(all).filter(([p]) => live.has(p)))))
     if (!stopped) {
       setInfo(null)
       setFocus((f) => (f.kind === 'conflicts' ? { kind: 'wip' } : f)) // the operation is over
@@ -251,8 +253,10 @@ export function RepoView({ path, active, settings, entry, onSettings, onRepoSett
     [guard, path, selection]
   )
   const onDraft = useCallback((p: string, d: Draft) => setDrafts((all) => ({ ...all, [p]: d })), [])
+  const onAdvice = useCallback((p: string, a: DeletedAdvice) => setAdvice((all) => ({ ...all, [p]: a })), [])
 
-  // Asks Claude for every conflicted text file and puts the proposals in the drafts, for review. Nothing is written.
+  // Asks Claude for every conflicted text file (proposals go in the drafts) and every file one side deleted (keep or
+  // delete), for review. Nothing is written.
   const resolveAll = useCallback(async () => {
     setAsking(true)
     const failed: string[] = []
@@ -266,6 +270,11 @@ export function RepoView({ path, active, settings, entry, onSettings, onRepoSett
           const f = files[next++]
           try {
             const file = await api.conflictFile(path, f.path)
+            if (file.kind === 'deleted') {
+              const a = await api.adviseDeleted(path, f.path)
+              setAdvice((all) => ({ ...all, [f.path]: a }))
+              proposed++
+            }
             if (file.kind !== 'text') continue
             const old = draftsRef.current[f.path]
             const d = old?.source === file.text ? old : newDraft(file.text)
@@ -665,7 +674,7 @@ export function RepoView({ path, active, settings, entry, onSettings, onRepoSett
             ) : stash ? (
               <StashView key={stash.sha} repo={path} stash={stash} version={version} run={run} onBack={() => focusOn({ kind: 'wip' })} />
             ) : inConflicts && info ? (
-              <ConflictView repo={path} path={conflictPath} info={info} draft={conflictPath ? drafts[conflictPath] : undefined} version={version} busy={busy} run={run} onDraft={onDraft} />
+              <ConflictView repo={path} path={conflictPath} info={info} draft={conflictPath ? drafts[conflictPath] : undefined} advice={conflictPath ? advice[conflictPath] : undefined} version={version} busy={busy} run={run} onDraft={onDraft} onAdvice={onAdvice} />
             ) : (
               <Graph
                 repoName={path.split('/').pop() ?? path}

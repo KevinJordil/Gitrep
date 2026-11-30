@@ -8,6 +8,7 @@ import type {
   ConflictFile,
   ConflictHunk,
   ConflictSuggestion,
+  DeletedAdvice,
   Config,
   DiffSide,
   Explanation,
@@ -96,6 +97,7 @@ export interface Api {
   resolveSide(repo: string, path: string, side: 'ours' | 'theirs'): Promise<void>
   handOver(repo: string): Promise<void> // opens Claude Code in a terminal with the conflict's context
   suggestConflict(repo: string, path: string, hunks: ConflictHunk[]): Promise<(ConflictSuggestion | null)[]>
+  adviseDeleted(repo: string, path: string): Promise<DeletedAdvice>
   rebaseCommits(repo: string, branch: string, upstream: string): Promise<RebasePlan>
   interactiveRebase(repo: string, req: InteractiveRebaseRequest): Promise<OpOutcome>
   dropCommit(repo: string, sha: string, autostash: boolean): Promise<OpOutcome>
@@ -186,6 +188,7 @@ export const API_METHODS = [
   'resolveSide',
   'handOver',
   'suggestConflict',
+  'adviseDeleted',
   'rebaseCommits',
   'interactiveRebase',
   'dropCommit',

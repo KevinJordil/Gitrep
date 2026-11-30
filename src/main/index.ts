@@ -224,6 +224,7 @@ const handlers: Omit<Api, 'onRepoChanged' | 'onCloseRequested'> = {
   resolveSide: forRepo(conflicts.resolveSide),
   handOver: forRepo(handOver),
   suggestConflict: forRepo((p, path: string, hunks: ConflictHunk[]) => assist.suggestConflict(p, path, hunks, claudeOptions())),
+  adviseDeleted: forRepo((p, path: string) => assist.adviseDeleted(p, path, claudeOptions())),
   rebaseCommits: forRepo((p, branch: string, upstream: string) => rebase.rebaseCommits(p, String(branch), String(upstream))),
   interactiveRebase: forRepo((p, req: InteractiveRebaseRequest) => rebase.interactiveRebase(p, { ...req, autostash: !!req?.autostash })),
   dropCommit: forRepo((p, sha: string, autostash: boolean) => rebase.dropCommit(p, { sha: String(sha), autostash: !!autostash })),

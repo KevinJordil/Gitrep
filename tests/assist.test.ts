@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { parseRebasePlan, parseSuggestions, proposeRebase, suggestConflict } from '../src/main/assist'
+import { adviseDeleted, parseDeletedAdvice, parseRebasePlan, parseSuggestions, proposeRebase, suggestConflict } from '../src/main/assist'
 import { MAX_DIFF_CHARS } from '../src/main/claude'
 import { git } from '../src/main/git'
 import { integrate } from '../src/main/ops'
@@ -85,6 +85,42 @@ describe('suggestConflict', () => {
     const { dir, opts } = await fakeClaude(ANSWER)
     await expect(suggestConflict(repo, 'a.txt', [{ ...HUNK, ours: ['x'.repeat(MAX_DIFF_CHARS)] }], opts)).rejects.toThrow('too large to send to Claude')
     expect(existsSync(join(dir, 'args'))).toBe(false)
+  })
+})
+
+describe('adviseDeleted', () => {
+  // feature deletes a.txt, main changes it: merging feature into main stops on a modify/delete conflict.
+  async function deletedConflict() {
+    const repo = await makeRepo()
+    await write(repo, 'a.txt', 'base\n')
+    await commitAll(repo, 'base')
+    await git(repo, ['switch', '-q', '-c', 'feature'])
+    await git(repo, ['rm', '-q', 'a.txt'])
+    await git(repo, ['commit', '-q', '-m', 'remove a'])
+    await git(repo, ['switch', '-q', 'main'])
+    await write(repo, 'a.txt', 'base\nmain\n')
+    await commitAll(repo, 'm1')
+    expect(await integrate(repo, { source: 'feature', target: 'main', mode: 'merge', message: '', autostash: false })).toBe('conflicts')
+    return repo
+  }
+  const KEEP_NO = ['keep: no', 'confidence: medium', 'summary: removed on purpose', 'explanation: feature dropped the file.'].join('\n')
+
+  it('sends the deleting commit and the other side\'s changes, and parses the call', async () => {
+    const repo = await deletedConflict()
+    const { dir, opts } = await fakeClaude(KEEP_NO)
+    expect(await adviseDeleted(repo, 'a.txt', opts)).toEqual({ keep: false, confidence: 'medium', summary: 'removed on purpose', explanation: 'feature dropped the file.' })
+    const stdin = await readFile(join(dir, 'stdin'), 'utf8')
+    expect(stdin).toContain('Deleted by: feature')
+    expect(stdin).toContain('Changed by: main')
+    expect(stdin).toMatch(/--- commit that deleted it\nremove a\n[\s\S]*a\.txt \| 1 -/)
+    expect(stdin).toContain('+main')
+  })
+
+  it('refuses a file that was not deleted on one side, and an unreadable answer', async () => {
+    const { opts } = await fakeClaude(KEEP_NO)
+    await expect(adviseDeleted(await conflicted(), 'a.txt', opts)).rejects.toThrow('was not deleted on one side only')
+    expect(() => parseDeletedAdvice('keep: maybe')).toThrow('could not be read')
+    expect(parseDeletedAdvice('Keep: YES\nexplanation: still used').keep).toBe(true)
   })
 })
 
